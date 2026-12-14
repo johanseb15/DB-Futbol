@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123f37">
+  <title>La fecha | Fútbol para hinchas</title>
+  <link rel="stylesheet" href="/fan/styles.css">
+  <script src="/fan/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#partidos">Ir a los partidos</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <span class="brand-mark" aria-hidden="true">◉</span>
+      <span class="brand">La fecha</span>
+      <span class="masthead-note">Fútbol, partido a partido</span>
+    </div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div class="intro-inner">
+        <p class="intro-kicker">Marcadores y próximos partidos</p>
+        <h1 id="page-title">Cada partido<br>tiene su momento.</h1>
+        <p class="intro-copy">Consultá los encuentros registrados en nuestra base de fútbol. Los resultados aparecen solo cuando están disponibles.</p>
+      </div>
+      <div class="pitch" aria-hidden="true"><div class="pitch-circle"></div><div class="pitch-line"></div></div>
+    </section>
+    <section class="matches" id="partidos" aria-labelledby="matches-title">
+      <div class="section-head">
+        <div>
+          <h2 id="matches-title">Partidos</h2>
+          <p id="match-count" class="section-note">Cargando información…</p>
+        </div>
+        <button type="button" id="refresh">Actualizar</button>
+      </div>
+      <div id="status" role="status" aria-live="polite" class="message">Cargando partidos…</div>
+      <div id="match-list" class="match-list" aria-live="polite"></div>
+    </section>
+  </main>
+  <footer>Datos del motor de fútbol · La hora se muestra en tu zona local.</footer>
+</body>
+</html>

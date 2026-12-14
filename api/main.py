@@ -7,26 +7,30 @@ import secrets
 import time
 import uuid
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Optional, TypedDict
 
 import redis as redis_sync
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from prometheus_client import Counter, Gauge, generate_latest
 from sqlalchemy import func, select, text
+from sqlalchemy.orm import aliased
 
 from config.settings import settings
 from db.models import (
     APIClient,
     APIRequestUsage,
     ContentPriorityReport,
+    Competition,
     DataQualityIssue,
     KPIDailySnapshot,
     Match,
     Player,
     PlayerMatchStats,
     ScrapeJob,
+    Season,
     Team,
 )
 from db.session import get_sync_session
@@ -39,6 +43,7 @@ from pipeline.kpis import (
 )
 
 app = FastAPI(title="Football Internal API", version="0.2.0")
+FAN_DIR = Path(__file__).resolve().parent.parent / "frontend" / "fan"
 
 _cors_origins = [origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()]
 app.add_middleware(
@@ -199,17 +204,22 @@ async def track_request_usage(request: Request, call_next):
     response = await call_next(request)
 
     if path not in {"/metrics", "/health"}:
-        with get_sync_session() as session:
-            session.add(
-                APIRequestUsage(
-                    endpoint=path,
-                    category=_request_category(path),
-                    method=request.method,
-                    status_code=int(response.status_code),
-                    api_client_id=client["id"] if client else None,
-                    api_plan=client["plan"] if client else None,
+        try:
+            with get_sync_session() as session:
+                session.add(
+                    APIRequestUsage(
+                        endpoint=path,
+                        category=_request_category(path),
+                        method=request.method,
+                        status_code=int(response.status_code),
+                        api_client_id=client["id"] if client else None,
+                        api_plan=client["plan"] if client else None,
+                    )
                 )
-            )
+        except Exception:
+            # A database outage must not turn a public 503 into an unhandled 500.
+            if not (path == "/v1/public/matches" or path == "/fan" or path.startswith("/fan/")):
+                raise
 
     return response
 
@@ -218,6 +228,72 @@ async def track_request_usage(request: Request, call_next):
 def health() -> dict[str, str]:
     _inc("/health")
     return {"status": "ok"}
+
+
+@app.get("/v1/public/matches")
+def public_matches(limit: int = Query(default=30, ge=1, le=100)) -> dict[str, Any]:
+    """Recent known matches with names and their record update timestamp."""
+    _inc("/v1/public/matches")
+    home = aliased(Team)
+    away = aliased(Team)
+    stmt = (
+        select(
+            Match.id,
+            Competition.name.label("competition_name"),
+            Season.name.label("season_name"),
+            home.name.label("home_team_name"),
+            away.name.label("away_team_name"),
+            Match.kickoff_time,
+            Match.status,
+            Match.home_score,
+            Match.away_score,
+            Match.updated_at,
+        )
+        .join(Season, Match.season_id == Season.id)
+        .join(Competition, Season.competition_id == Competition.id)
+        .join(home, Match.home_team_id == home.id)
+        .join(away, Match.away_team_id == away.id)
+        .order_by(Match.kickoff_time.desc().nullslast(), Match.id)
+        .limit(limit)
+    )
+    try:
+        with get_sync_session() as session:
+            rows = session.execute(stmt).all()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="No se pudieron cargar los partidos.") from exc
+
+    return {
+        "count": len(rows),
+        "items": [
+            {
+                "id": str(row.id),
+                "competition_name": row.competition_name,
+                "season_name": row.season_name,
+                "home_team_name": row.home_team_name,
+                "away_team_name": row.away_team_name,
+                "kickoff_time": _safe_iso(row.kickoff_time),
+                "status": row.status,
+                "home_score": row.home_score,
+                "away_score": row.away_score,
+                "updated_at": _safe_iso(row.updated_at),
+            }
+            for row in rows
+        ],
+    }
+
+
+@app.get("/fan", include_in_schema=False)
+@app.get("/fan/", include_in_schema=False)
+def fan_page() -> FileResponse:
+    return FileResponse(FAN_DIR / "index.html", media_type="text/html")
+
+
+@app.get("/fan/{asset_name}", include_in_schema=False)
+def fan_asset(asset_name: str) -> FileResponse:
+    if asset_name not in {"app.js", "styles.css"}:
+        raise HTTPException(status_code=404)
+    media_type = "text/javascript" if asset_name.endswith(".js") else "text/css"
+    return FileResponse(FAN_DIR / asset_name, media_type=media_type)
 
 
 @app.get("/players")
